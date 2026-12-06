@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Маршрут Онлайн PoC</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+/* Layout idea: one shared route map on the left, role tabs (passenger, driver, dispatcher) on the right. */
+:root{--bg:#eceff1;--surface:#fff;--ink:#14212b;--muted:#5b6b78;--line:#d5dce1;--accent:#0b5ea8;--accent-ink:#fff;--bus:#f2b705;--ok:#17803f;--warn:#b86e00;--crit:#c0392b;--ok-bg:#e0f3e8;--warn-bg:#fdf0d5;--crit-bg:#fbe2de;--zone:#e69500;--mapbg:#f6f8f7;--road:#9fb0ba;
+--font:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f171d;--surface:#18232b;--ink:#e6edf1;--muted:#97a8b4;--line:#2b3a45;--accent:#5aa9ec;--accent-ink:#06121c;--bus:#f5c332;--ok:#4cc27d;--warn:#f0a63a;--crit:#ef6f60;--ok-bg:#16352a;--warn-bg:#3a2d10;--crit-bg:#401c18;--zone:#f0a63a;--mapbg:#121c23;--road:#4b6170;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f171d;--surface:#18232b;--ink:#e6edf1;--muted:#97a8b4;--line:#2b3a45;--accent:#5aa9ec;--accent-ink:#06121c;--bus:#f5c332;--ok:#4cc27d;--warn:#f0a63a;--crit:#ef6f60;--ok-bg:#16352a;--warn-bg:#3a2d10;--crit-bg:#401c18;--zone:#f0a63a;--mapbg:#121c23;--road:#4b6170;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);font-variant-numeric:tabular-nums}
+h1,h2,h3{text-wrap:balance;margin:0}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:16px}
+.top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
+.top h1{font-size:24px;font-weight:600;letter-spacing:-.01em}
+.top p{margin:0;color:var(--muted);max-width:62ch}
+.tag{font:500 12px var(--mono);padding:3px 8px;border-radius:4px;background:var(--warn-bg);color:var(--warn);white-space:nowrap}
+.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px}
+.pad{padding:16px}
+</style>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Маршрут Онлайн · proof of concept</h1>
+      <p>Робоча модель головного сценарію з бізнес-плану: водій передає GPS, сервер рахує час прибуття, пасажир бачить автобус на мапі, диспетчер бачить якість даних.</p>
+    </div>
+    <span class="tag">Симуляція руху на реальній мапі</span>
+  </header>
+
+  <style>
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .btn{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:6px 12px;cursor:pointer}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .seg button{border:0;background:var(--surface);padding:6px 10px;cursor:pointer;border-right:1px solid var(--line)}
+  .seg button:last-child{border-right:0}
+  .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+  .clock{margin-left:auto;font:500 18px var(--mono)}
+  .chk{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
+  .mapbox{padding:8px 8px 4px}
+  #map{height:480px;border-radius:8px;z-index:0;background:var(--mapbg)}
+  .busico{width:28px;height:28px;border-radius:50%;background:#f2b705;border:2px solid #14212b;color:#14212b;font:600 11px var(--mono);display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+  .stopico{width:22px;height:22px;border-radius:50%;background:#fff;border:2.5px solid #14212b;color:#14212b;font:600 11px var(--font);display:flex;align-items:center;justify-content:center}
+  .stopico.sel{background:#0b5ea8;border-color:#0b5ea8;color:#fff;box-shadow:0 0 0 4px rgba(11,94,168,.3)}
+  .rnote{margin:0 12px 8px}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 14px 12px;color:var(--muted);font-size:13px}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-1px;margin-right:6px}
+  </style>
+  <main class="grid">
+    <section class="card" aria-label="Мапа маршруту">
+      <div class="bar">
+        <button class="btn primary" id="play" type="button">Пауза</button>
+        <div class="seg" id="speed" role="group" aria-label="Швидкість симуляції">
+          <button type="button" data-v="10" aria-pressed="false">10×</button>
+          <button type="button" data-v="30" aria-pressed="true">30×</button>
+          <button type="button" data-v="90" aria-pressed="false">90×</button>
+        </div>
+        <button class="btn" id="reset" type="button">Спочатку</button>
+        <label class="chk"><input type="checkbox" id="truth"> Показати справжню позицію</label>
+        <span class="clock" id="clock">07:00</span>
+      </div>
+      <div class="mapbox">
+        <div id="routeNote" class="note rnote" hidden>Не вдалося завантажити маршрут дорогами (сервіс OSRM недоступний). Показано пряму лінію через зупинки.</div>
+        <div id="map" role="region" aria-label="Мапа маршруту із зупинками та автобусами"></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--bus)"></i>Позиція за даними сервера</span>
+        <span><i style="background:transparent;border:2px solid #d62828"></i>Справжня позиція (для перевірки)</span>
+        <span><i style="background:var(--zone);opacity:.6"></i>Слабке покриття мережі</span>
+        <span>Мапа: Esri, HERE, Garmin, © OpenStreetMap contributors. Маршрут дорогами: OSRM. Координати зупинок наближені.</span>
+      </div>
+    </section>
+
+    <style>
+    .tabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
+    .tabs button{flex:1;border:0;background:none;padding:12px 10px;cursor:pointer;white-space:nowrap;color:var(--muted);border-bottom:3px solid transparent;font-weight:500}
+    .tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+    .panel[hidden]{display:none}
+    .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+    .stack{display:flex;flex-direction:column;gap:12px}
+    label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+    select,input[type=range]{width:100%}
+    select{padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+    .bus{border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:4px;border-left-width:5px}
+    .bus.ok{border-left-color:var(--ok)}.bus.warn{border-left-color:var(--warn)}.bus.crit{border-left-color:var(--crit)}.bus.idle{border-left-color:var(--line)}
+    .bus b{font-weight:600}
+    .eta{font-size:24px;font-weight:600;line-height:1.2}
+    .sub{color:var(--muted);font-size:13px}
+    .chip{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--bg);color:var(--muted)}
+    .chip.ok{background:var(--ok-bg);color:var(--ok)}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.crit{background:var(--crit-bg);color:var(--crit)}
+    .note{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 10px;font-size:13px}
+    .log{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:14px}
+    .log li{padding:8px 10px;background:var(--bg);border-radius:6px}
+    .log time{font:12px var(--mono);color:var(--muted);margin-right:8px}
+    pre.payload{margin:0;padding:12px;border-radius:8px;background:var(--bg);font:13px/1.5 var(--mono);overflow-x:auto}
+    .switch{display:flex;gap:10px;align-items:center;cursor:pointer;font-weight:500}
+    .kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .kpi{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+    .kpi .v{font-size:26px;font-weight:600;line-height:1.2}
+    .kpi .l{font-size:12px;color:var(--muted)}
+    .kpi.ok .v{color:var(--ok)}.kpi.crit .v{color:var(--crit)}
+    .tw{overflow-x:auto}
+    table{border-collapse:collapse;width:100%;font-size:13px}
+    th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+    th{color:var(--muted);font-weight:500}
+    .bars{display:flex;flex-direction:column;gap:8px}
+    .bar2{height:22px;border-radius:4px;background:var(--bg);position:relative;overflow:hidden}
+    .bar2 span{position:absolute;inset:0 auto 0 0;border-radius:4px}
+    .bar2 em{position:absolute;left:8px;top:0;line-height:22px;font:500 12px var(--mono);font-style:normal}
+    .presets{display:flex;flex-wrap:wrap;gap:6px}
+    </style>
+    <section class="card" aria-label="Інтерфейси ролей">
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" aria-selected="true" data-t="pas" type="button">Пасажир</button>
+        <button role="tab" aria-selected="false" data-t="drv" type="button">Водій</button>
+        <button role="tab" aria-selected="false" data-t="dsp" type="button">Диспетчер</button>
+      </div>
+
+      <div class="panel pad stack" id="p-pas">
+        <label class="f">Моя зупинка
+          <select id="stopSel"></select>
+        </label>
+        <div class="stack" id="pasList"></div>
+        <p class="sub" style="margin:0">Час прибуття це прогноз, а не гарантія. Він залежить від свіжості GPS і швидкості руху.</p>
+      </div>
+
+      <div class="panel pad stack" id="p-drv" hidden>
+        <label class="f">Рейс водія
+          <select id="busSel"></select>
+        </label>
+        <label class="switch"><input type="checkbox" id="gpsOn" checked> Передавати GPS</label>
+        <div class="row">
+          <button class="btn" id="loss" type="button">Втратити сигнал на 3 хв</button>
+          <button class="btn" id="jam" type="button">Створити затор</button>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="v" id="dPings">0</div><div class="l">Відправлено координат</div></div>
+          <div class="kpi"><div class="v" id="dState">—</div><div class="l">Стан передачі</div></div>
+        </div>
+        <div>
+          <h3 style="font-size:14px;margin-bottom:6px">Останній пакет на сервер</h3>
+          <pre class="payload" id="payload">Рейс ще не виїхав.</pre>
+        </div>
+        <p class="sub" style="margin:0">У реальному застосунку пакет формує Geolocation API смартфона або GPS-трекер. Позиції тут симульовані.</p>
+      </div>
+
+      <div class="panel pad stack" id="p-dsp" hidden>
+        <div class="kpis">
+          <div class="kpi" id="kGps"><div class="v" id="vGps">—</div><div class="l">Покриття GPS (ціль з плану: ≥ 80%)</div></div>
+          <div class="kpi" id="kEta"><div class="v" id="vEta">—</div><div class="l">Середня похибка ETA за 10 хв до зупинки (ціль: ≤ 3 хв)</div></div>
+          <div class="kpi"><div class="v" id="vLate">0</div><div class="l">Рейсів із затримкою понад 5 хв</div></div>
+          <div class="kpi"><div class="v" id="vDone">0 / 3</div><div class="l">Рейсів завершено</div></div>
+        </div>
+        <div class="tw"><table>
+          <thead><tr><th>Рейс</th><th>Дані GPS</th><th>Км</th><th>км/год</th><th>Від графіка</th><th>Покриття</th></tr></thead>
+          <tbody id="dspBody"></tbody>
+        </table></div>
+        <p class="sub" style="margin:0">Поріг похибки ETA 3 хв пропоную як критерій PoC. У бізнес-плані його немає.</p>
+      </div>
+
+    </section>
+  </main>
+
+  <style>
+  .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  @media (max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+  .two h2{font-size:16px;margin-bottom:8px}
+  .two ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+  </style>
+  <section class="two">
+    <div class="card pad">
+      <h2>Що перевіряє цей PoC</h2>
+      <ul>
+        <li>Чи можна з потоку GPS-координат стабільно показати автобус на мапі й прогноз прибуття.</li>
+        <li>Чи тримається покриття GPS на рівні 80% у зоні слабкої мережі.</li>
+      </ul>
+    </div>
+    <div class="card pad">
+      <h2>Чого тут немає і що робити далі</h2>
+      <ul>
+        <li>Дані згенеровані: немає справжнього GPS, сервера й карти. Тому PoC не доводить точність на реальних дорогах.</li>
+        <li>Крок 1: веб-сторінка водія з Geolocation API та простий сервер, що приймає пакети.</li>
+        <li>Крок 2: завантаження маршруту й розкладу з Excel або CSV, як у плані.</li>
+        <li>Крок 3: пілот на 1–2 маршрутах 1–2 місяці. Звіряти ETA з фактом.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+"use strict";
+const $=function(s){return document.querySelector(s)};
+const $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
+const clamp=function(x,a,b){return Math.max(a,Math.min(b,x))};
+const pad2=function(n){return (n<10?"0":"")+n};
+const clock=function(sec){return pad2(Math.floor(sec/3600)%24)+":"+pad2(Math.floor(sec%3600/60))};
+const nf=new Intl.NumberFormat("uk-UA");
+function gauss(){var u=1-Math.random(),v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+
+/* ---------- Route (real roads via OSRM, example route) ---------- */
+const STOPDEFS=[
+  {name:"Ковель, автостанція",ll:[51.2167,24.7167]},
+  {name:"Голоби",ll:[51.1000,24.9800]},
+  {name:"Рожище",ll:[50.9170,25.2670]},
+  {name:"Луцьк, автостанція",ll:[50.7472,25.3254]}
+]; /* lat,lng, приблизні координати центрів населених пунктів */
+const DWELL=45, SCHED_SPEED=35, SCHED_DWELL=60;
+var coords=[],cum=[0],LEN=0,stops=[],zone=[0,0],map,busLayer,truthLayer,stopMarkers=[],routeLine;
+function hav(a,b){var R=6371,r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r;var h=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)*Math.sin(dn/2);return 2*R*Math.asin(Math.sqrt(h))}
+function setRoute(c){
+  coords=c;cum=[0];
+  for(var i=1;i<c.length;i++)cum.push(cum[i-1]+hav(c[i-1],c[i]));
+  LEN=cum[cum.length-1];
+  stops=STOPDEFS.map(function(d,i){
+    var best=0,bd=1e9;
+    for(var k=0;k<c.length;k++){var x=hav(c[k],d.ll);if(x<bd){bd=x;best=k}}
+    return {i:i,name:d.name,km:i===0?0:(i===STOPDEFS.length-1?LEN:cum[best])};
+  });
+  var z0=stops[1].km,z1=stops[2].km;
+  zone=[z0+.35*(z1-z0),z0+.65*(z1-z0)];
+}
+function at(km){
+  km=clamp(km,0,LEN);
+  var k=1;while(k<cum.length-1&&cum[k]<km)k++;
+  var a=coords[k-1],b=coords[k],d=cum[k]-cum[k-1],f=d>0?(km-cum[k-1])/d:0;
+  return {lat:a[0]+(b[0]-a[0])*f,lng:a[1]+(b[1]-a[1])*f};
+}
+function sub(a,b){var out=[],step=0.2;for(var km=a;km<b;km+=step){var p=at(km);out.push([p.lat,p.lng])}var e=at(b);out.push([e.lat,e.lng]);return out}
+function buildMap(){
+  map=L.map("map",{scrollWheelZoom:false});
+  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:18,attribution:"Tiles © Esri, HERE, Garmin, © OpenStreetMap contributors"}).addTo(map);
+  routeLine=L.polyline(coords,{color:"#0b5ea8",weight:6,opacity:.85}).addTo(map);
+  L.polyline(sub(zone[0],zone[1]),{color:"#e69500",weight:14,opacity:.55,lineCap:"butt"}).addTo(map).bindTooltip("Слабке покриття мережі (симуляція)");
+  stops.forEach(function(s){
+    var p=at(s.km);
+    var m=L.marker([p.lat,p.lng],{icon:L.divIcon({className:"",html:'<div class="stopico">'+(s.i+1)+'</div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(map);
+    m.bindTooltip((s.i+1)+". "+s.name);
+    stopMarkers.push(m);
+  });
+  busLayer=L.layerGroup().addTo(map);truthLayer=L.layerGroup().addTo(map);
+  map.fitBounds(routeLine.getBounds(),{padding:[30,30]});
+}
+function markStop(){stopMarkers.forEach(function(m,i){var e=m.getElement();if(e&&e.firstChild)e.firstChild.classList.toggle("sel",i===selStop)})}
+function vis(layer,m,on){var h=layer.hasLayer(m);if(on&&!h)layer.addLayer(m);else if(!on&&h)layer.removeLayer(m)}
+
+/* ---------- Simulation state ---------- */
+var T,buses,errors,playing=true,speed=30,selStop=1;
+function newBus(num,depSec){
+  return {num:num,dep:depSec,state:"pending",s:0,v:0,dwellUntil:0,gpsOn:true,lossUntil:0,jam:false,
+    pingT:null,pingS:null,vEma:30,recv:0,exp:0,sent:0,last:null,preds:{},arr:{},ghost:null,marker:null,t:null};
+}
+function sched(b,i){return b.dep+stops[i].km/SCHED_SPEED*3600+i*SCHED_DWELL}
+function reset(){
+  T=7*3600;errors=[];
+  buses=[newBus(101,7*3600),newBus(102,7*3600+25*60),newBus(103,7*3600+50*60)];
+  busLayer.clearLayers();truthLayer.clearLayers();
+  buses.forEach(function(b){
+    b.marker=L.marker([0,0],{icon:L.divIcon({className:"",html:'<div class="busico">'+b.num+'</div>',iconSize:[28,28],iconAnchor:[14,14]}),zIndexOffset:1000});
+    b.ghost=L.circleMarker([0,0],{radius:8,color:"#d62828",weight:3,fill:false});
+  });
+  for(var i=0;i<72;i++)step(10);
+}
+function estimate(b){
+  if(b.pingT===null)return null;
+  var age=T-b.pingT;
+  var v=clamp(b.vEma,10,60);
+  var s=Math.min(LEN,b.pingS+(age>20?v*age/3600:0));
+  return {s:s,age:age,q:age<=40?"live":(age<=300?"est":"lost")};
+}
+function eta(b,i){
+  var e=estimate(b);if(!e)return null;
+  var st=stops[i];
+  if(e.s>=st.km-0.02)return null;
+  var n=0;stops.forEach(function(x){if(x.km>e.s&&x.km<st.km)n++});
+  var v=clamp(0.7*b.vEma+0.3*30,12,60);
+  return T+(st.km-e.s)/v*3600+n*DWELL;
+}
+function step(dt){
+  T+=dt;
+  buses.forEach(function(b){
+    if(b.state==="pending"&&T>=b.dep){b.state="running";b.arr[0]=b.dep}
+    if(b.state!=="running")return;
+    if(T<b.dwellUntil){b.v=0}
+    else{
+      var target=(b.jam?14:38)*(0.92+0.16*Math.sin(T/400+b.num));
+      b.v=Math.max(5,b.v+(target-b.v)*0.3+gauss()*1.2);
+      b.s+=b.v*dt/3600;
+      for(var k=1;k<stops.length;k++){
+        var st=stops[k];
+        if(b.arr[k]===undefined&&b.s>=st.km){
+          b.s=st.km;b.arr[k]=T;b.v=0;b.dwellUntil=T+DWELL;
+          if(b.preds[k]!==undefined)errors.push(Math.abs(b.preds[k]-T));
+          if(k===stops.length-1)b.state="done";
+        }
+      }
+    }
+    if(b.state==="done")return;
+    b.exp++;
+    var inZone=b.s>=zone[0]&&b.s<=zone[1];
+    var manual=!b.gpsOn||T<b.lossUntil;
+    if(!manual&&!inZone&&Math.random()>0.03){
+      var sn=Math.max(0,b.s+gauss()*0.012);
+      if(b.pingT!==null){
+        var ds=sn-b.pingS;
+        if(ds>0.02){var vi=clamp(ds/(T-b.pingT)*3600,0,80);b.vEma=0.8*b.vEma+0.2*vi}
+      }
+      b.pingT=T;b.pingS=sn;b.recv++;b.sent++;
+      b.last={t:T,s:sn,v:b.v};
+    }
+    for(var j=1;j<stops.length;j++){
+      if(b.arr[j]===undefined&&b.preds[j]===undefined){
+        var e=eta(b,j);
+        if(e!==null&&e-T<=600)b.preds[j]=e;
+      }
+    }
+  });
+}
+
+/* ---------- Status helpers ---------- */
+function delayOf(b,i){var e=eta(b,i);return e===null?null:e-sched(b,i)}
+function lateChip(d){
+  if(d>300)return {cls:"warn",txt:"Затримка +"+Math.round(d/60)+" хв"};
+  if(d>120)return {cls:"",txt:"+"+Math.round(d/60)+" хв від графіка"};
+  if(d<-120)return {cls:"ok",txt:"Раніше на "+Math.round(-d/60)+" хв"};
+  return {cls:"ok",txt:"За графіком"};
+}
+function lastS(b){var e=estimate(b);return e?e.s:0}
+function stateChip(b){
+  if(b.state==="pending")return {cls:"",txt:"Не виїхав"};
+  if(b.state==="done")return {cls:"",txt:"Завершив"};
+  var e=estimate(b);if(!e)return {cls:"warn",txt:"Немає даних"};
+  if(e.q==="live")return {cls:"ok",txt:"Онлайн"};
+  if(e.q==="est")return {cls:"warn",txt:"Прогноз без даних "+Math.round(e.age/60*10)/10+" хв"};
+  return {cls:"crit",txt:"Зв’язок втрачено"};
+}
+
+/* ---------- Render ---------- */
+function renderMap(){
+  buses.forEach(function(b){
+    var e=estimate(b);
+    if(b.state==="running"&&e){
+      var p=at(e.s);
+      b.marker.setLatLng([p.lat,p.lng]);vis(busLayer,b.marker,true);
+      b.marker.setOpacity(e.q==="live"?1:(e.q==="est"?.75:.45));
+    }else vis(busLayer,b.marker,false);
+    if(b.state==="running"&&$("#truth").checked){var q=at(b.s);b.ghost.setLatLng([q.lat,q.lng]);vis(truthLayer,b.ghost,true)}
+    else vis(truthLayer,b.ghost,false);
+  });
+  $("#clock").textContent=clock(T);
+}
+function renderPassenger(){
+  var rows=buses.map(function(b){
+    var st=stops[selStop],e=eta(b,selStop),cls="idle",main="",sub="",chip="";
+    if(b.state==="pending"){
+      main="Виїзд о "+clock(b.dep);sub="Прибуття на зупинку за графіком: "+clock(sched(b,selStop));chip='<span class="chip">Очікує</span>';
+    }else if(b.state==="done"||(estimate(b)&&e===null)){
+      main="Вже проїхав";sub="Наступний рейс дивіться нижче";chip='<span class="chip">Проїхав</span>';
+    }else if(e===null){
+      main="Немає даних";sub="Водій ще не передав позицію";chip='<span class="chip warn">Немає даних</span>';cls="warn";
+    }else{
+      var m=Math.max(0,Math.round((e-T)/60));
+      main=(m<1?"менше 1 хв":"через "+m+" хв");
+      var d=e-sched(b,selStop),lc=lateChip(d),sc=stateChip(b);
+      cls=lc.cls||"idle";if(sc.cls==="crit")cls="crit";
+      sub="Прогноз "+clock(e)+" · за графіком "+clock(sched(b,selStop));
+      chip='<span class="chip '+lc.cls+'">'+lc.txt+'</span> <span class="chip '+sc.cls+'">'+sc.txt+'</span>';
+    }
+    return {e:e===null?1e12:e,html:'<div class="bus '+cls+'"><div class="row"><b>Рейс '+b.num+' → Луцьк</b><span>'+chip+'</span></div><div class="eta">'+main+'</div><div class="sub">'+sub+'</div></div>'};
+  });
+  rows.sort(function(a,b){return a.e-b.e});
+  $("#pasList").innerHTML=rows.map(function(r){return r.html}).join("");
+}
+function drvBus(){return buses[+$("#busSel").value]}
+function renderDriver(){
+  var b=drvBus();
+  $("#dPings").textContent=nf.format(b.sent);
+  var st="—";
+  if(b.state==="pending")st="Очікує";
+  else if(b.state==="done")st="Рейс завершено";
+  else if(!b.gpsOn)st="Вимкнено";
+  else if(T<b.lossUntil)st="Немає сигналу";
+  else if(b.s>=zone[0]&&b.s<=zone[1])st="Слабка мережа";
+  else st="Передає";
+  $("#dState").textContent=st;
+  $("#dState").style.fontSize="18px";
+  $("#jam").textContent=b.jam?"Прибрати затор":"Створити затор";
+  if(b.last){
+    var p=at(b.last.s);
+    var o={vehicle:"BUS-"+b.num,lat:+p.lat.toFixed(5),lon:+p.lng.toFixed(5),speed_kmh:Math.round(b.last.v),ts:clock(b.last.t)+":"+pad2(b.last.t%60)};
+    $("#payload").textContent=JSON.stringify(o,null,2);
+  }
+}
+function renderDispatcher(){
+  var rows="";var rec=0,exp=0,late=0,done=0;
+  buses.forEach(function(b){
+    rec+=b.recv;exp+=b.exp;if(b.state==="done")done++;
+    var sc=stateChip(b),cov=b.exp?Math.round(b.recv/b.exp*100):null;
+    var nextI=0;for(var i=1;i<stops.length;i++){if(b.arr[i]===undefined){nextI=i;break}}
+    var d=b.state==="running"?delayOf(b,nextI):null;
+    var dtxt="—",dcls="";
+    if(d!==null){dtxt=(d>=0?"+":"−")+Math.round(Math.abs(d)/60)+" хв";if(d>300){late++;dcls="warn"}}
+    var e=estimate(b);
+    rows+="<tr><td><b>"+b.num+"</b></td><td><span class='chip "+sc.cls+"'>"+sc.txt+"</span></td><td>"+(e&&b.state==="running"?e.s.toFixed(1):"—")+"</td><td>"+(b.state==="running"?Math.round(b.v):"—")+"</td><td><span class='chip "+dcls+"'>"+dtxt+"</span></td><td>"+(cov===null?"—":cov+"%")+"</td></tr>";
+  });
+  $("#dspBody").innerHTML=rows;
+  var g=exp?Math.round(rec/exp*100):null;
+  $("#vGps").textContent=g===null?"—":g+"%";
+  $("#kGps").className="kpi"+(g===null?"":(g>=80?" ok":" crit"));
+  if(errors.length){
+    var mae=errors.reduce(function(a,x){return a+x},0)/errors.length/60;
+    $("#vEta").textContent=mae.toFixed(1).replace(".",",")+" хв";
+    $("#kEta").className="kpi"+(mae<=3?" ok":" crit");
+  }else{$("#vEta").textContent="—";$("#kEta").className="kpi"}
+  $("#vLate").textContent=late;
+  $("#vDone").textContent=done+" / "+buses.length;
+}
+function renderAll(){renderPassenger();renderDriver();renderDispatcher()}
+
+/* ---------- Controls ---------- */
+function initStops(){
+  $("#stopSel").innerHTML=stops.slice(0,-1).map(function(s){return "<option value='"+s.i+"'>"+(s.i+1)+". "+s.name+"</option>"}).join("");
+  $("#stopSel").value=selStop;markStop();
+}
+$("#stopSel").addEventListener("change",function(){
+  selStop=+this.value;
+  markStop();renderPassenger();
+});
+$("#busSel").innerHTML=[101,102,103].map(function(n,i){return "<option value='"+i+"'>Рейс "+n+"</option>"}).join("");
+$("#busSel").addEventListener("change",function(){$("#gpsOn").checked=drvBus().gpsOn;renderDriver()});
+$("#gpsOn").addEventListener("change",function(){drvBus().gpsOn=this.checked;renderDriver()});
+$("#loss").addEventListener("click",function(){drvBus().lossUntil=T+180;renderDriver()});
+$("#jam").addEventListener("click",function(){var b=drvBus();b.jam=!b.jam;renderDriver()});
+$("#truth").addEventListener("change",renderMap);
+$("#play").addEventListener("click",function(){playing=!playing;this.textContent=playing?"Пауза":"Продовжити"});
+$("#reset").addEventListener("click",function(){reset();$("#gpsOn").checked=true;renderAll();renderMap()});
+$$("#speed button").forEach(function(btn){btn.addEventListener("click",function(){
+  speed=+btn.dataset.v;$$("#speed button").forEach(function(x){x.setAttribute("aria-pressed",x===btn?"true":"false")});
+})});
+$$("#tabs button").forEach(function(btn){btn.addEventListener("click",function(){
+  $$("#tabs button").forEach(function(x){x.setAttribute("aria-selected",x===btn?"true":"false")});
+  ["pas","drv","dsp"].forEach(function(t){$("#p-"+t).hidden=(t!==btn.dataset.t)});
+  renderAll();
+})});
+
+/* ---------- Main loop ---------- */
+var acc=0,uiAcc=0,prev=performance.now();
+function frame(now){
+  var dt=Math.min(0.25,(now-prev)/1000);prev=now;
+  if(playing&&buses.some(function(b){return b.state!=="done"})){
+    acc+=dt*speed;
+    while(acc>=10){acc-=10;step(10)}
+    uiAcc+=dt;
+    if(uiAcc>0.3){uiAcc=0;renderAll()}
+    renderMap();
+  }
+  requestAnimationFrame(frame);
+}
+function start(){
+  buildMap();initStops();reset();renderAll();renderMap();
+  requestAnimationFrame(function(t){prev=t;frame(t)});
+}
+var url="https://router.project-osrm.org/route/v1/driving/"+STOPDEFS.map(function(d){return d.ll[1]+","+d.ll[0]}).join(";")+"?overview=full&geometries=geojson";
+Promise.race([
+  fetch(url).then(function(r){return r.json()}),
+  new Promise(function(_,rej){setTimeout(function(){rej(new Error("timeout"))},8000)})
+]).then(function(d){
+  var c=d.routes[0].geometry.coordinates.map(function(x){return [x[1],x[0]]});
+  setRoute(c);
+}).catch(function(){
+  setRoute(STOPDEFS.map(function(d){return d.ll}));$("#routeNote").hidden=false;
+}).then(start);
+})();
+</script>
+</body>
+</html>
